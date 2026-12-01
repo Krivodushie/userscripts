@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Облегчалочка
-// @version      1.1
+// @version      1.2
 // @description  Набор простеньких улучшений для облегчения активных боёв в CatWar.
 // @author       Krivodushie
 // @copyright    Roman Kotenkov ( https://vk.ru/Krivodushie / https://github.com/Krivodushie )
@@ -52,6 +52,11 @@ const def = {
 };
 
 // CHANGELOG
+// 1.2 – Совместимость с обновлённой игровой (новая вёрстка на div вместо table, Vue-рендер).
+// - Стрелки боя теперь div.arrow_green / div.arrow_spacer вместо td: поправлены выделение выбитых и командные стрелки
+// - Семья теперь div#family, а не td#family: быстрые настройки снова появляются (и без wrapAll, чтобы не ломать Vue)
+// - Лог боя, панель боя и блок появляются после загрузки страницы (Vue): ждём их через MutationObserver
+// - Observer блока переживает перерисовку элемента #block
 // 1.1 – Хотфиксы. Ничо не менял принципиально.
 // - Убрал тёмную тему из дефолтных настроек
 // - Перенёс кнопку обновить команды под блок выбора команд. Кто-то страдал от перекрытия кнопки скроллом.
@@ -80,6 +85,17 @@ function getSettings(key) {
 function setSettings(key, val) {
   window.localStorage.setItem('bh_' + key, String(val));
   glob[key] = val;
+}
+
+function waitFor(selector, cb, timeout = 30000) {
+  const found = document.querySelector(selector);
+  if (found) { cb(found); return; }
+  const obs = new MutationObserver(() => {
+    const el = document.querySelector(selector);
+    if (el) { obs.disconnect(); clearTimeout(timer); cb(el); }
+  });
+  const timer = setTimeout(() => obs.disconnect(), timeout);
+  obs.observe(document.documentElement, { childList: true, subtree: true });
 }
 
 const pageurl = window.location.href;
@@ -127,36 +143,33 @@ function rebuildCSS() {
 }
 
 function initInGameSettings() { // Настроечки в игровой
-  $('#app').ready(function () {
-    const $family = $('td#family');
-    if (!$family.length) return;
+  waitFor('#family', function (familyEl) {
+    const $family = $(familyEl);
+    if ($('#bh-cw3-wrap').length) return;
 
-    $family.css({ padding: '6px', verticalAlign: 'top' });
-
-    const $familyInner = $family.children().wrapAll('<div id="bh-family-inner">').parent();
-
-    $family.prepend(`
+    $family.before(`
+      <div id="bh-cw3-wrap" class="infos">
       <style>
         #bh-cw3-settings {
           font-size: 11px;
           line-height: 1.5;
-          color: #ccc;
+          color: var(--ds-info-text, inherit);
         }
         #bh-cw3-settings .bh-section       { margin-bottom: 6px; }
         #bh-cw3-settings .bh-section-title {
           font-size: 10px; font-weight: bold; text-transform: uppercase;
-          letter-spacing: .5px; color: #888; margin-bottom: 3px;
-          border-bottom: 1px solid #444; padding-bottom: 2px;
+          letter-spacing: .5px; opacity: .65; margin-bottom: 3px;
+          border-bottom: 1px solid var(--ui-line, rgba(0,0,0,.25)); padding-bottom: 2px;
         }
         #bh-cw3-settings .bh-row           { display: flex; align-items: center; gap: 4px; margin: 2px 0; flex-wrap: wrap; }
         #bh-cw3-settings label             { cursor: pointer; user-select: none; }
         #bh-cw3-settings input[type=checkbox] { cursor: pointer; margin: 0; }
         #bh-cw3-settings input[type=color]    { width: 28px; height: 18px; padding: 1px; cursor: pointer; border: none; }
-        #bh-cw3-settings input[type=number]   { width: 46px; background: #222; color: #ccc; border: 1px solid #555; border-radius: 3px; padding: 1px 3px; font-size: 11px; }
-        #bh-cw3-settings select               { background: #222; color: #ccc; border: 1px solid #555; border-radius: 3px; padding: 1px; font-size: 11px; max-width: 110px; }
+        #bh-cw3-settings input[type=number]   { width: 46px; background: var(--ds-input-bg, #222); color: var(--ds-input-text, #ccc); border: 1px solid var(--ui-line, #555); border-radius: 3px; padding: 1px 3px; font-size: 11px; }
+        #bh-cw3-settings select               { background: var(--ds-input-bg, #222); color: var(--ds-input-text, #ccc); border: 1px solid var(--ui-line, #555); border-radius: 3px; padding: 1px; font-size: 11px; max-width: 110px; }
         #bh-cw3-settings .bh-colors           { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin-top: 2px; }
-        #bh-cw3-settings .bh-colors-label     { font-size: 10px; color: #666; text-align: center; }
-        #bh-cw3-settings .bh-dim              { font-size: 10px; color: #666; margin-top: 4px; }
+        #bh-cw3-settings .bh-colors-label     { font-size: 10px; opacity: .65; text-align: center; }
+        #bh-cw3-settings .bh-dim              { font-size: 10px; opacity: .65; margin-top: 4px; }
       </style>
 
       <div id="bh-cw3-settings">
@@ -289,6 +302,7 @@ function initInGameSettings() { // Настроечки в игровой
         </div>
 
       </div>
+      </div>
     `);
 
     $('#bh-cw3-settings .bh-live').each(function () {
@@ -306,22 +320,18 @@ function initInGameSettings() { // Настроечки в игровой
     });
 
     function applyFamilyToggle() {
-      if (glob.vis_replaceFamilyBlock) {
-        $familyInner.hide();
-        $('#bh-cw3-settings').show();
-      } else {
-        $familyInner.show();
-        $('#bh-cw3-settings').hide();
-      }
+      const replace = glob.vis_replaceFamilyBlock === true || glob.vis_replaceFamilyBlock === 'true';
+      $('#family').css('display', replace ? 'none' : '');
+      $('#bh-cw3-wrap').css('display', replace ? '' : 'none');
     }
 
-    $('#relatives').on('click', function (e) {
+    $(document).on('click', '#relatives', function (e) {
       e.preventDefault();
       setSettings('vis_replaceFamilyBlock', true);
       applyFamilyToggle();
     });
 
-    $('#bh-cw3-h2').on('click', function (e) {
+    $(document).on('click', '#bh-cw3-h2', function (e) {
       e.preventDefault();
       setSettings('vis_replaceFamilyBlock', false);
       applyFamilyToggle();
@@ -381,7 +391,7 @@ function applySettingLive(key, val) {
 }
 
 function initTeamFightsDOM() { // Команды в боережиме
-  $('#app').ready(function () {
+  waitFor('#fightPanel', function () {
     if ($('#fteams-wrap').length) return; // защита от дублей (!)
 
     let ids = {};
@@ -417,7 +427,7 @@ function initTeamFightsDOM() { // Команды в боережиме
         const $row  = $cage.closest('tr');
         return {
           id,
-          name: $(".cat_tooltip a[href='/cat" + id + "']").html(),
+          name: $(".cat_tooltip a[href='/cat" + id + "']").first().html() || id,
           col:  $row.find('td.cage').index($cage) + 1,
           row:  $gameRows.index($row) + 1,
         };
@@ -554,7 +564,7 @@ input:checked + .cws-team { border: 2px solid black; font-weight: bold; color: b
 }
 
 function initShortFightLog() { // Короткий лог
-  $(document).ready(function () {
+  waitFor('#fightLog', function (logEl) {
     let prevLog   = '';
     let prevClass = '';
     let hitCount  = 1;
@@ -589,12 +599,12 @@ function initShortFightLog() { // Короткий лог
       });
     });
 
-    observer.observe($('#fightLog')[0], { childList: true });
+    observer.observe(logEl, { childList: true });
   });
 }
 
 function initMoveFightLogDOM() { // Перетаскиваемый лог
-  $('#app').ready(function () {
+  waitFor('#fightPanel', function () {
     if ($('#fightPanelHandle').length) return;
     $('#fightPanel').prepend(`<a id="fightPanelHandle"></a>`);
     $('#fightPanel').draggable({ handle: '#fightPanelHandle' });
@@ -617,22 +627,22 @@ function moveFightLogCSS() {
 }`];
 }
 
-function initBlockObserver() { // Обсервер для блока
-  $('#app').ready(function () {
-    const blockImg = document.getElementById('block');
-    if (!blockImg) return;
-
-    const blockObserver = new MutationObserver(mutations => {
-      mutations.forEach(mutation => {
-        if (mutation.type === 'attributes' && mutation.attributeName === 'src') {
-          const src      = blockImg.getAttribute('src');
-          const isLocked = src.includes('lock.png') && !src.includes('unlock');
-          onBlockStateChange(isLocked);
-        }
-      });
+function initBlockObserver() {
+  const blockObserver = new MutationObserver(mutations => {
+    mutations.forEach(mutation => {
+      if (mutation.type !== 'attributes' || mutation.attributeName !== 'src') return;
+      const el = mutation.target;
+      if (!el || el.id !== 'block') return;
+      const src      = el.getAttribute('src') || '';
+      const isLocked = src.includes('lock.png') && !src.includes('unlock');
+      onBlockStateChange(isLocked);
     });
+  });
 
-    blockObserver.observe(blockImg, { attributes: true });
+  blockObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['src'],
+    subtree: true,
   });
 }
 
@@ -790,7 +800,7 @@ function cssFieldAlwaysLight() {
 }
 
 function cssBeatedCats() {
-  const base = `table#cages tbody tr td.cage div.cage_items:has(span.catWithArrow div div table tbody tr td.arrow_green[style*="width: 0px"]):not(:has([style*="wound/3.png"])):not(:has([style*="wound/4.png"]))`;
+  const base = `table#cages td.cage div.cage_items:has(span.catWithArrow .arrow_green[style*="width: 0px"]):not(:has([style*="wound/3.png"])):not(:has([style*="wound/4.png"]))`;
 
   const svgBatteryStatic = `data:image/svg+xml,` + encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 701 800">` +
@@ -837,7 +847,7 @@ function cssBeatedCats() {
   switch (parseInt(glob.vis_showBeatedCats_variant)) {
     case 0:  return overlay(svgBatteryAnim);
     case 1:  return overlay(svgBatteryStatic);
-    case 2:  return `td.arrow_green[style*="width: 0px"] ~ td { background: #fff !important; transform-origin: left; transform: rotate(180deg); width: 50% !important; }`;
+    case 2:  return `.arrow_green[style*="width: 0px"] ~ .arrow_spacer { background: #fff !important; transform-origin: left; transform: rotate(180deg); width: 50% !important; }`;
     default: return '';
   }
 }
@@ -934,7 +944,7 @@ function sett() {
   function hr()    { return `<hr>`; }
   function h(text) { return `<h3 style="margin:8px 0 4px 15px">${text}</h3>`; }
 
-  const tableColor = $('body div#site_table div#branch form[method=post]:first-of-type').css('color');
+  const tableColor = $('body div#site_table div#branch form[method=post]:first-of-type').css('color') || 'currentColor';
 
   const html = `<br><hr>
 <div id="bh-settings">
@@ -1011,8 +1021,10 @@ ${chk('aud_blockOffSound', 'Звук при отжатии блока')}
 
   if ($('#branch').length) {
     $('#branch').append(html);
-  } else {
+  } else if ($('a[href="del"]').length) {
     $('a[href="del"]').after(html);
+  } else {
+    ($('#site_table').length ? $('#site_table') : $('body')).append(html);
   }
 
   $(document).on('change', '.bh-set', function () {
